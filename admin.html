@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>لوحة التحكم</title>
+<style>
+:root{color-scheme:light dark}
+body{font-family:Tahoma,sans-serif;max-width:640px;margin:auto;padding:20px;line-height:1.7}
+input,textarea,button{font:inherit;padding:8px;margin:4px 0;box-sizing:border-box}
+input,textarea{width:100%}
+li{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid #8886}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>لوحة التحكم</h1>
+<form id="login"><input id="email" type="email" placeholder="الإيميل" value="ymo616902@gmail.com" required><input id="pass" type="password" placeholder="كلمة السر" required><button>دخول</button></form>
+<div id="panel" hidden><div id="tabs"></div><form id="edit"></form><ul id="list"></ul></div>
+<p id="msg" role="status"></p>
+<script src="config.js"></script>
+<script>
+const T = {
+  projects:["المشاريع",{name:"اسم المشروع",problem:"المشكلة",solution:"الحل",role:"دورك",tech:"التقنيات (بينها فاصلة ,)",db:"هيكل قاعدة البيانات",image:"رابط صورة",github:"رابط GitHub",demo:"رابط المعاينة"}],
+  skills:["المهارات",{category:"التصنيف (مثل: لغات البرمجة)",name:"المهارة"}],
+  certs:["الشهادات والدورات",{title:"الاسم",org:"الجهة",date:"التاريخ",url:"رابط التحقق"}],
+  experience:["الخبرات",{title:"المسمى",org:"الجهة",date:"الفترة",tasks:"المهام والإنجازات"}],
+  log:["سجل التعلم",{title:"الموضوع",date:"التاريخ",note:"الملخص"}]
+};
+const $ = id => document.getElementById(id);
+let token = "", table = "projects", editId = null;
+const say = t => $("msg").textContent = t;
+
+async function api(path, method="GET", body){
+  const r = await fetch(SB_URL + path, {method, body: body && JSON.stringify(body),
+    headers:{apikey:SB_KEY, Authorization:"Bearer " + (token || SB_KEY), "Content-Type":"application/json", Prefer:"return=representation"}});
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(r.status === 401 ? "سجل الدخول من جديد (حدّث الصفحة)" : (data?.message || data?.msg || r.status));
+  return data;
+}
+
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  if (!SB_URL) return say("املأ ملف config.js أولاً");
+  try {
+    token = (await api("/auth/v1/token?grant_type=password","POST",{email:$("email").value,password:$("pass").value})).access_token;
+    $("login").hidden = true; $("panel").hidden = false; say(""); open_(table);
+  } catch (err) { say("فشل الدخول: " + err.message); }
+};
+
+$("tabs").append(...Object.entries(T).map(([k,[label]]) => {
+  const b = document.createElement("button"); b.textContent = label; b.onclick = () => open_(k); return b;
+}));
+
+function button(text, fn){ const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.onclick = fn; return b; }
+
+async function open_(k){
+  table = k; editId = null;
+  const fields = T[k][1];
+  $("edit").innerHTML = `<h2>${T[k][0]}</h2>` + Object.entries({...fields, position:"الترتيب (الأصغر يظهر أولاً)"})
+    .map(([n,l]) => `<label>${l}<textarea name="${n}" rows="1"></textarea></label>`).join("") + "<button>حفظ</button>";
+  try {
+    const rows = await api(`/rest/v1/${k}?select=*&order=position.asc`);
+    $("list").replaceChildren(...rows.map(row => {
+      const li = document.createElement("li"), s = document.createElement("span"), box = document.createElement("span");
+      s.textContent = row.name || row.title;
+      box.append(button("تعديل", () => {
+        editId = row.id;
+        for (const el of $("edit").querySelectorAll("textarea")) el.value = [].concat(row[el.name] ?? "").join(", ");
+        $("edit").scrollIntoView();
+      }), button("مسح", async e => {
+        if (e.target.textContent === "مسح") return e.target.textContent = "تأكيد المسح";
+        try { await api(`/rest/v1/${k}?id=eq.${row.id}`,"DELETE"); await open_(k); say("تم المسح"); } catch (err) { say(err.message); }
+      }));
+      li.append(s, box); return li;
+    }));
+  } catch (err) { say(err.message); }
+}
+
+$("edit").onsubmit = async e => {
+  e.preventDefault();
+  const row = Object.fromEntries(new FormData(e.target));
+  row.position = Number(row.position) || 0;
+  if ("tech" in row) row.tech = row.tech.split(/[,،]/).map(x => x.trim()).filter(Boolean);
+  try {
+    const done = await api(`/rest/v1/${table}` + (editId ? `?id=eq.${editId}` : ""), editId ? "PATCH" : "POST", row);
+    if (!done?.length) throw new Error("لم يتم الحفظ، راجع الإيميل في setup.sql");
+    await open_(table); say("تم الحفظ");
+  } catch (err) { say(err.message); }
+};
+</script>
+</body>
+</html>
